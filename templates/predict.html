@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Predictor</title>
+
+    <link href="https://fonts.googleapis.com/css2?family=Poppins&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+<div class="container">
+
+    <div class="card">
+
+        <h1>🚀 AI Score Predictor</h1>
+        <p>Enter your details below</p>
+
+        <button class="toggle-btn" onclick="toggleDarkMode()">🌙 Toggle Mode</button>
+
+        <input type="number" id="study" placeholder="📚 Study Hours">
+        <input type="number" id="sleep" placeholder="😴 Sleep Hours">
+
+        <button onclick="predictScore()">✨ Predict Now</button>
+
+        <div id="result" class="result"></div>
+
+        <canvas id="chart"></canvas>
+
+    </div>
+
+</div>
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<!-- JS -->
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+
+</body>
+</html>

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard</title>
+
+    <link href="https://fonts.googleapis.com/css2?family=Poppins&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+<div class="container">
+    <div class="card">
+
+        <h1>👋 Welcome to Dashboard</h1>
+        <p>Start predicting your scores using AI</p>
+
+        <a href="/predict-page">
+            <button>🚀 Go to Predictor</button>
+        </a>
+
+        <a href="/profile">
+            <button>👤 Profile</button>
+        </a>
+
+        <a href="/">
+            <button>🏠 Home</button>
+        </a>
+
+        <a href="/logout">
+            <button>🚪 Logout</button>
+        </a>
+
+    </div>
+</div>
+
+</body>
+</html>
