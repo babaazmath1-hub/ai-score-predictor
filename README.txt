@@ -1,75 +1,60 @@
 # 🚀 AI Score Predictor
 
-A **full-stack AI web application** that predicts student exam scores based on study hours and sleep hours.
+<p align="center">
+  <b>🤖 Full Stack AI Web Application</b><br>
+  Predict student performance using Machine Learning 💯
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.13-blue?style=for-the-badge">
+  <img src="https://img.shields.io/badge/Flask-WebApp-green?style=for-the-badge">
+  <img src="https://img.shields.io/badge/AI-ML-orange?style=for-the-badge">
+  <img src="https://img.shields.io/badge/Status-Completed-success?style=for-the-badge">
+</p>
 
 ---
 
-## 🌟 Live Demo
-> (Add your deployed link here later)
+## 🌟 Project Overview
+
+This is a **modern AI-powered web application** that predicts student exam scores based on:
+
+- 📚 Study Hours  
+- 😴 Sleep Hours  
+
+👉 Built using **Machine Learning + Full Stack Development**
 
 ---
 
-## 📸 Preview
-<!-- You can add screenshots later -->
-![App Screenshot](https://via.placeholder.com/800x400.png?text=AI+Score+Predictor)
+## 📸 Screenshots
+
+### 🤖 Predictor UI
+![Predictor](screenshots/predictor.png)
+
+### 🔐 Login Page
+![Login](screenshots/login.png)
+
+### 📊 Dashboard
+![Dashboard](screenshots/dashboard.png)
 
 ---
 
-## 🧠 Features
+## 🎯 Features
 
-- 🔐 User Authentication (Login / Signup)
-- 🤖 AI-based Score Prediction (Linear Regression)
-- 📊 Chart Visualization of Results
-- 🧾 User Prediction History (stored in database)
-- 🌙 Dark Mode Toggle
-- 📱 Responsive UI (mobile-friendly)
-- 🎨 Modern UI with animations
-
----
-
-## ⚙️ Tech Stack
-
-**Frontend:**
-- HTML, CSS, JavaScript
-
-**Backend:**
-- Python (Flask)
-
-**Machine Learning:**
-- Scikit-learn (Linear Regression)
-
-**Database:**
-- SQLite
+✨ AI-based score prediction  
+🔐 User login & signup system  
+📊 Graph visualization (Chart.js)  
+🧾 User prediction history  
+🌙 Dark mode toggle  
+📱 Mobile responsive UI  
+🎨 Modern glassmorphism design  
 
 ---
 
 ## 🧠 How It Works
 
-1. User enters:
-   - Study hours  
-   - Sleep hours  
-
-2. The system sends data to backend  
-
-3. Machine Learning model predicts score  
-
-4. Result is displayed:
-   - 📊 Numeric value  
-   - 📈 Chart visualization  
-
----
-
-## 🚀 Installation & Run Locally
-
-```bash
-# Clone repository
-git clone https://github.com/babaazmath1-hub/ai-score-predictor.git
-
-# Go to project folder
-cd ai-score-predictor
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Run the app
-python app.py
+```mermaid
+graph TD;
+A[User Input] --> B[Flask Backend]
+B --> C[ML Model]
+C --> D[Prediction Result]
+D --> E[Display + Chart]
