@@ -11,7 +11,13 @@ A Flask + Scikit-learn web application that predicts student exam scores from **
 ## Overview
 
 - **ML Model (`model.py`):** Uses `sklearn.linear_model.LinearRegression` trained on an **8-row demonstration dataset** (`study_hours`, `sleep_hours` → `score`). Intended as a learning/demo project rather than a production academic predictor.
-- **Authentication:** Uses Werkzeug's `generate_password_hash()` and `check_password_hash()` for password storage and verification. Duplicate usernames are rejected with HTTP `409`.
+- **Authentication & Hardening:**
+  - Werkzeug `generate_password_hash()` and `check_password_hash()` for password storage and verification.
+  - Database-level `UNIQUE` constraint (and unique index) on `users.username`; startup fails loudly with `RuntimeError` if a pre-existing database contains duplicate usernames. Duplicate signups return HTTP `409`.
+  - Per-session CSRF protection on `/signup`, `/login`, `/logout`, and `/predict` (UTF-8 byte comparison via `hmac.compare_digest`).
+  - Bounded, atomic thread-safe sliding-window login rate limiting (`5` failed attempts per `15` minutes per `(IP, username)`, `20` per `15` minutes per IP; slots are atomically reserved under the lock before password verification and rolled back on success or unexpected errors; periodic global pruning of expired keys and a `10,000`-key cap per bucket that never evicts any unexpired failure entry — partial or locked — and fails closed with HTTP `429` and `Retry-After` when full). *Note: in-memory limiter is per-process and resets on restart; on reverse-proxy hosts (e.g., Render/Railway), configure Werkzeug `ProxyFix` with the exact trusted proxy hop count or enforce rate limiting at the proxy rather than trusting `X-Forwarded-For` directly.*
+  - Hardened session cookies (`HttpOnly=True`, `SameSite=Lax`, `Secure=True` in production or when `SESSION_COOKIE_SECURE=1`) and session regeneration on login.
+  - Strict `/predict` input validation (valid JSON, finite numeric values, `0–24` hours/day, score clamped to `0–100`) returning HTTP `400` instead of `500`.
 - **Database:** Local SQLite database (`users.db` by default, configurable via `DATABASE_PATH`). Database connections are opened and closed safely with `contextlib.closing`.
 
 ---
@@ -31,6 +37,7 @@ A Flask + Scikit-learn web application that predicts student exam scores from **
 | :--- | :---: | :--- | :--- |
 | `SECRET_KEY` | **Yes in production** | Random temporary hex key (development only) | Flask session signing key. Startup raises `RuntimeError` if missing when running in production (`APP_ENV`/`FLASK_ENV`/`ENV=production`, `RENDER`, `DYNO`, `RAILWAY_ENVIRONMENT`, or under `gunicorn`). |
 | `FLASK_DEBUG` | No | `false` | Set to `1`/`true`/`yes` only for local debugging. |
+| `SESSION_COOKIE_SECURE` | No | `true` in production, `false` in dev | Set to `1`/`true`/`yes` when serving over HTTPS locally. |
 | `DATABASE_PATH` | No | `users.db` | Optional override for the SQLite database file path. |
 
 ---

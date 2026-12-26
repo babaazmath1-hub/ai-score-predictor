@@ -4,31 +4,45 @@ async function predictScore() {
     const study = document.getElementById("study").value;
     const sleep = document.getElementById("sleep").value;
     const resultDiv = document.getElementById("result");
+    const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
 
     if (!study || !sleep) {
-        resultDiv.innerHTML = "⚠️ Enter values!";
+        resultDiv.textContent = "⚠️ Enter values!";
         return;
     }
 
-    resultDiv.innerHTML = "⏳ Predicting...";
+    resultDiv.textContent = "⏳ Predicting...";
 
     // 🔊 Sound
     const audio = new Audio("https://www.soundjay.com/buttons/sounds/button-3.mp3");
-    audio.play();
+    audio.play().catch(() => {});
 
-    const response = await fetch("/predict", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ study, sleep })
-    });
+    let response;
+    let data = {};
+    try {
+        response = await fetch("/predict", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrfToken
+            },
+            body: JSON.stringify({ study, sleep })
+        });
+        data = await response.json();
+    } catch (err) {
+        resultDiv.textContent = "⚠️ Unable to reach prediction service.";
+        return;
+    }
 
-    const data = await response.json();
+    if (!response.ok) {
+        resultDiv.textContent = `⚠️ ${data.error || "Invalid input."}`;
+        return;
+    }
 
     const score = data.prediction;
 
-    resultDiv.innerHTML = `🎯 Score: ${score}`;
+    resultDiv.textContent = `🎯 Score: ${score}`;
 
     // 📊 Chart
     const ctx = document.getElementById("chart").getContext("2d");

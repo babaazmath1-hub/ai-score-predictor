@@ -19,7 +19,12 @@
 
         <h1>📝 Create Account</h1>
 
+        {% if error %}
+        <p role="alert" style="color: #ff6b6b; margin-bottom: 10px;">{{ error }}</p>
+        {% endif %}
+
         <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input name="username" placeholder="👤 Username" required>
             <input name="password" type="password" placeholder="🔒 Password" required>
 

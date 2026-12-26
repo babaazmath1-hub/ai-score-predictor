@@ -29,9 +29,10 @@
             <button>🏠 Home</button>
         </a>
 
-        <a href="/logout">
-            <button>🚪 Logout</button>
-        </a>
+        <form method="post" action="/logout" style="margin: 0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit">🚪 Logout</button>
+        </form>
 
     </div>
 </div>
