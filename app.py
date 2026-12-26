@@ -1,38 +1,80 @@
-from flask import Flask, render_template, request, redirect, session, jsonify
+from contextlib import closing
+import os
+import secrets
 import sqlite3
+import sys
+
+from flask import Flask, render_template, request, redirect, session, jsonify
+from werkzeug.security import check_password_hash, generate_password_hash
+
 from model import train_model
 
+
+def is_production_env():
+    env_name = (
+        os.environ.get("APP_ENV")
+        or os.environ.get("FLASK_ENV")
+        or os.environ.get("ENV")
+        or ""
+    ).strip().lower()
+    if env_name == "production":
+        return True
+    if any(os.environ.get(var) for var in ("RENDER", "DYNO", "RAILWAY_ENVIRONMENT")):
+        return True
+    if "gunicorn" in os.path.basename(sys.argv[0]).lower():
+        return True
+    return False
+
+
+def resolve_secret_key():
+    secret_key = os.environ.get("SECRET_KEY")
+    if secret_key:
+        return secret_key
+    if is_production_env():
+        raise RuntimeError(
+            "SECRET_KEY environment variable must be set in production."
+        )
+    return secrets.token_hex(32)
+
+
 app = Flask(__name__)
-app.secret_key = "***REDACTED***"
+app.secret_key = resolve_secret_key()
+
+DB_PATH = os.environ.get("DATABASE_PATH", "users.db")
 
 # Load ML model
 model = train_model()
 
+
 # ---------------- DATABASE SETUP ---------------- #
+def get_db():
+    return closing(sqlite3.connect(DB_PATH))
+
+
 def init_db():
-    conn = sqlite3.connect("users.db")
+    with get_db() as conn:
+        with conn:
+            # Users table
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    username TEXT,
+                    password TEXT
+                )
+            """)
 
-    # Users table
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            username TEXT,
-            password TEXT
-        )
-    """)
+            # History table
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS history (
+                    username TEXT,
+                    study REAL,
+                    sleep REAL,
+                    prediction REAL
+                )
+            """)
 
-    # History table
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS history (
-            username TEXT,
-            study REAL,
-            sleep REAL,
-            prediction REAL
-        )
-    """)
-
-    conn.close()
 
 init_db()
+
 
 # ---------------- ROUTES ---------------- #
 
@@ -50,11 +92,21 @@ def signup():
     if request.method == 'POST':
         username = request.form['username']
         password = request.form['password']
+        password_hash = generate_password_hash(password)
 
-        conn = sqlite3.connect("users.db")
-        conn.execute("INSERT INTO users VALUES (?, ?)", (username, password))
-        conn.commit()
-        conn.close()
+        with get_db() as conn:
+            existing = conn.execute(
+                "SELECT 1 FROM users WHERE username=?",
+                (username,)
+            ).fetchone()
+            if existing:
+                return render_template('signup.html'), 409
+
+            with conn:
+                conn.execute(
+                    "INSERT INTO users VALUES (?, ?)",
+                    (username, password_hash)
+                )
 
         return redirect('/login')
 
@@ -68,14 +120,13 @@ def login():
         username = request.form['username']
         password = request.form['password']
 
-        conn = sqlite3.connect("users.db")
-        user = conn.execute(
-            "SELECT * FROM users WHERE username=? AND password=?",
-            (username, password)
-        ).fetchone()
-        conn.close()
+        with get_db() as conn:
+            user = conn.execute(
+                "SELECT password FROM users WHERE username=?",
+                (username,)
+            ).fetchone()
 
-        if user:
+        if user and check_password_hash(user[0], password):
             session['user'] = username
             return redirect('/dashboard')
 
@@ -122,13 +173,12 @@ def predict():
     score = round(result[0], 2)
 
     # Save to DB
-    conn = sqlite3.connect("users.db")
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?)",
-        (session['user'], study, sleep, score)
-    )
-    conn.commit()
-    conn.close()
+    with get_db() as conn:
+        with conn:
+            conn.execute(
+                "INSERT INTO history VALUES (?, ?, ?, ?)",
+                (session['user'], study, sleep, score)
+            )
 
     return jsonify({'prediction': score})
 
@@ -140,12 +190,11 @@ def profile():
     if 'user' not in session:
         return redirect('/login')
 
-    conn = sqlite3.connect("users.db")
-    history = conn.execute(
-        "SELECT * FROM history WHERE username=?",
-        (session['user'],)
-    ).fetchall()
-    conn.close()
+    with get_db() as conn:
+        history = conn.execute(
+            "SELECT * FROM history WHERE username=?",
+            (session['user'],)
+        ).fetchall()
 
     return render_template('profile.html',
                            user=session['user'],
@@ -155,4 +204,5 @@ def profile():
 # ---------------- RUN ---------------- #
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    debug_enabled = os.environ.get("FLASK_DEBUG", "").lower() in ("1", "true", "yes")
+    app.run(debug=debug_enabled)
