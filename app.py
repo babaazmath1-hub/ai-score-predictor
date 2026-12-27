@@ -1,5 +1,6 @@
 from contextlib import closing
 import hmac
+import logging
 import math
 import os
 import secrets
@@ -8,11 +9,23 @@ import sys
 import threading
 import time
 
-from flask import Flask, render_template, request, redirect, session, jsonify
+from flask import Flask, flash, jsonify, redirect, render_template, request, session
 import pandas as pd
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from model import train_model
+
+logger = logging.getLogger(__name__)
+if not logger.handlers:
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+MAX_USERNAME_LENGTH = 64
+MAX_PASSWORD_LENGTH = 256
 
 
 def is_production_env():
@@ -42,8 +55,41 @@ def resolve_secret_key():
     return secrets.token_hex(32)
 
 
+def configure_proxy_fix(flask_app):
+    raw_hops = os.environ.get("TRUSTED_PROXY_COUNT", "0").strip()
+    if not raw_hops or raw_hops == "0":
+        return
+    try:
+        trusted_hops = int(raw_hops)
+    except ValueError as exc:
+        raise RuntimeError(
+            "TRUSTED_PROXY_COUNT must be a non-negative integer."
+        ) from exc
+    if trusted_hops < 0:
+        raise RuntimeError("TRUSTED_PROXY_COUNT must be a non-negative integer.")
+    if trusted_hops > 0:
+        flask_app.wsgi_app = ProxyFix(
+            flask_app.wsgi_app,
+            x_for=trusted_hops,
+            x_proto=trusted_hops,
+            x_host=trusted_hops,
+        )
+
+
+def resolve_db_timeout():
+    raw_timeout = os.environ.get("DATABASE_TIMEOUT", "10").strip()
+    try:
+        timeout = float(raw_timeout)
+    except ValueError as exc:
+        raise RuntimeError("DATABASE_TIMEOUT must be a positive finite number.") from exc
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise RuntimeError("DATABASE_TIMEOUT must be a positive finite number.")
+    return timeout
+
+
 app = Flask(__name__)
 app.secret_key = resolve_secret_key()
+configure_proxy_fix(app)
 
 # Secure session-cookie configuration
 app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -52,8 +98,20 @@ app.config["SESSION_COOKIE_SECURE"] = (
     is_production_env()
     or os.environ.get("SESSION_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes")
 )
+app.config["PREFERRED_URL_SCHEME"] = (
+    "https" if app.config["SESSION_COOKIE_SECURE"] else "http"
+)
 
 DB_PATH = os.environ.get("DATABASE_PATH", "users.db")
+DB_TIMEOUT_SECONDS = resolve_db_timeout()
+
+if is_production_env() and not os.environ.get("DATABASE_PATH"):
+    logger.warning(
+        "DATABASE_PATH is not set in production; using local SQLite file '%s'. "
+        "On ephemeral filesystems (such as Render without a Persistent Disk), "
+        "registered accounts and history are lost on redeploy or restart.",
+        DB_PATH,
+    )
 
 # Login rate-limiting settings (sliding window, bounded per process)
 LOGIN_WINDOW_SECONDS = 15 * 60
@@ -94,8 +152,8 @@ def inject_csrf_token():
 
 # ---------------- RATE-LIMIT HELPERS ---------------- #
 def _get_client_ip():
-    # Behind a reverse proxy (e.g., Render/Railway), configure Werkzeug ProxyFix
-    # with the exact trusted proxy hop count rather than trusting X-Forwarded-For directly.
+    # ProxyFix is applied only when TRUSTED_PROXY_COUNT > 0 (e.g., exact hop count
+    # behind Render's reverse proxy), preventing spoofing of arbitrary X-Forwarded-For headers.
     return request.remote_addr or "unknown"
 
 
@@ -257,11 +315,20 @@ def complete_login_attempt(ip, username, reservation, succeeded):
 
 # ---------------- DATABASE SETUP ---------------- #
 def get_db():
-    return closing(sqlite3.connect(DB_PATH))
+    conn = sqlite3.connect(DB_PATH, timeout=DB_TIMEOUT_SECONDS)
+    conn.execute(f"PRAGMA busy_timeout = {int(DB_TIMEOUT_SECONDS * 1000)}")
+    return closing(conn)
 
 
 def init_db():
     with get_db() as conn:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            logger.warning(
+                "Could not enable SQLite WAL mode for '%s'; continuing with default journal mode.",
+                DB_PATH,
+            )
         with conn:
             # Users table with DB-level UNIQUE constraint on username
             conn.execute("""
@@ -306,18 +373,51 @@ def index():
 
 # ---------------- AUTH ---------------- #
 
+def _validate_username(username):
+    if not username:
+        return "Username and password are required."
+    if len(username) > MAX_USERNAME_LENGTH:
+        return f"Username must be {MAX_USERNAME_LENGTH} characters or fewer."
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in username):
+        return "Username contains invalid characters."
+    return None
+
+
 # Signup
 @app.route('/signup', methods=['GET', 'POST'])
 def signup():
-    if request.method == 'POST':
-        if not is_valid_csrf():
-            return render_template('signup.html', error="Invalid or missing CSRF token."), 403
+    if request.method == 'GET' and 'user' in session:
+        return redirect('/dashboard')
 
+    if request.method == 'POST':
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
 
-        if not username or not password:
-            return render_template('signup.html', error="Username and password are required."), 400
+        if not is_valid_csrf():
+            logger.warning("CSRF validation failed on POST /signup")
+            return render_template(
+                'signup.html',
+                error="Invalid or missing security token. Please refresh the page and try again.",
+                username=username,
+            ), 403
+
+        username_error = _validate_username(username)
+        if username_error:
+            return render_template('signup.html', error=username_error, username=username), 400
+
+        if not password:
+            return render_template(
+                'signup.html',
+                error="Username and password are required.",
+                username=username,
+            ), 400
+
+        if len(password) > MAX_PASSWORD_LENGTH:
+            return render_template(
+                'signup.html',
+                error=f"Password must be {MAX_PASSWORD_LENGTH} characters or fewer.",
+                username=username,
+            ), 400
 
         password_hash = generate_password_hash(password)
 
@@ -329,9 +429,24 @@ def signup():
                         (username, password_hash)
                     )
         except sqlite3.IntegrityError:
-            return render_template('signup.html', error="Username is already registered."), 409
+            return render_template(
+                'signup.html',
+                error="Username is already registered.",
+                username=username,
+            ), 409
+        except sqlite3.Error:
+            logger.exception("Database error during POST /signup")
+            return render_template(
+                'signup.html',
+                error="Unable to create account right now due to a database error. Please try again.",
+                username=username,
+            ), 503
 
-        return redirect('/login')
+        session.clear()
+        session['user'] = username
+        get_csrf_token()
+        flash("Account created successfully! Welcome to AI Score Predictor.", "success")
+        return redirect('/dashboard')
 
     return render_template('signup.html')
 
@@ -339,29 +454,64 @@ def signup():
 # Login
 @app.route('/login', methods=['GET', 'POST'])
 def login():
-    if request.method == 'POST':
-        if not is_valid_csrf():
-            return render_template('login.html', error="Invalid or missing CSRF token."), 403
+    if request.method == 'GET' and 'user' in session:
+        return redirect('/dashboard')
 
+    if request.method == 'POST':
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
+
+        if not is_valid_csrf():
+            logger.warning("CSRF validation failed on POST /login")
+            return render_template(
+                'login.html',
+                error="Invalid or missing security token. Please refresh the page and try again.",
+                username=username,
+            ), 403
+
+        if not username or not password:
+            return render_template(
+                'login.html',
+                error="Username and password are required.",
+                username=username,
+            ), 400
+
+        if len(username) > MAX_USERNAME_LENGTH or len(password) > MAX_PASSWORD_LENGTH:
+            return render_template(
+                'login.html',
+                error="Invalid username or password.",
+                username=username[:MAX_USERNAME_LENGTH],
+            ), 401
+
         client_ip = _get_client_ip()
 
         allowed, retry_after, reservation = reserve_login_attempt(client_ip, username)
         if not allowed:
+            logger.warning("Rate limit exceeded on POST /login")
             response = render_template(
                 'login.html',
-                error="Too many failed login attempts. Please try again later."
+                error="Too many failed login attempts. Please try again later.",
+                username=username,
             )
             return response, 429, {"Retry-After": str(retry_after)}
 
         reservation_finalized = False
         try:
-            with get_db() as conn:
-                user = conn.execute(
-                    "SELECT password FROM users WHERE username=?",
-                    (username,)
-                ).fetchone()
+            try:
+                with get_db() as conn:
+                    user = conn.execute(
+                        "SELECT password FROM users WHERE username=?",
+                        (username,)
+                    ).fetchone()
+            except sqlite3.Error:
+                logger.exception("Database error during POST /login")
+                release_login_reservation(client_ip, username, reservation)
+                reservation_finalized = True
+                return render_template(
+                    'login.html',
+                    error="Unable to sign in right now due to a database error. Please try again.",
+                    username=username,
+                ), 503
 
             if user and check_password_hash(user[0], password):
                 complete_login_attempt(client_ip, username, reservation, succeeded=True)
@@ -373,7 +523,12 @@ def login():
 
             complete_login_attempt(client_ip, username, reservation, succeeded=False)
             reservation_finalized = True
-            return render_template('login.html', error="Invalid username or password."), 401
+            logger.info("Failed login attempt on POST /login")
+            return render_template(
+                'login.html',
+                error="Invalid username or password.",
+                username=username,
+            ), 401
         except Exception:
             if not reservation_finalized:
                 release_login_reservation(client_ip, username, reservation)
@@ -445,12 +600,16 @@ def predict():
     score = round(max(0.0, min(100.0, float(result[0]))), 2)
 
     # Save to DB
-    with get_db() as conn:
-        with conn:
-            conn.execute(
-                "INSERT INTO history (username, study, sleep, prediction) VALUES (?, ?, ?, ?)",
-                (session['user'], study, sleep, score)
-            )
+    try:
+        with get_db() as conn:
+            with conn:
+                conn.execute(
+                    "INSERT INTO history (username, study, sleep, prediction) VALUES (?, ?, ?, ?)",
+                    (session['user'], study, sleep, score)
+                )
+    except sqlite3.Error:
+        logger.exception("Database error during POST /predict")
+        return jsonify({'error': 'Unable to save prediction right now. Please try again.'}), 503
 
     return jsonify({'prediction': score})
 
@@ -462,19 +621,33 @@ def profile():
     if 'user' not in session:
         return redirect('/login')
 
-    with get_db() as conn:
-        history = conn.execute(
-            "SELECT * FROM history WHERE username=?",
-            (session['user'],)
-        ).fetchall()
+    error = None
+    history = []
+    try:
+        with get_db() as conn:
+            history = conn.execute(
+                "SELECT * FROM history WHERE username=?",
+                (session['user'],)
+            ).fetchall()
+    except sqlite3.Error:
+        logger.exception("Database error during GET /profile")
+        error = "Unable to load prediction history right now. Please try again."
+        return render_template('profile.html',
+                               user=session['user'],
+                               history=history,
+                               error=error), 503
 
     return render_template('profile.html',
                            user=session['user'],
-                           history=history)
+                           history=history,
+                           error=error)
 
 
 # ---------------- RUN ---------------- #
 
 if __name__ == "__main__":
-    debug_enabled = os.environ.get("FLASK_DEBUG", "").lower() in ("1", "true", "yes")
+    debug_enabled = (
+        not is_production_env()
+        and os.environ.get("FLASK_DEBUG", "").strip().lower() in ("1", "true", "yes")
+    )
     app.run(debug=debug_enabled)

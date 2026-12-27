@@ -38,7 +38,9 @@ A Flask + Scikit-learn web application that predicts student exam scores from **
 | `SECRET_KEY` | **Yes in production** | Random temporary hex key (development only) | Flask session signing key. Startup raises `RuntimeError` if missing when running in production (`APP_ENV`/`FLASK_ENV`/`ENV=production`, `RENDER`, `DYNO`, `RAILWAY_ENVIRONMENT`, or under `gunicorn`). |
 | `FLASK_DEBUG` | No | `false` | Set to `1`/`true`/`yes` only for local debugging. |
 | `SESSION_COOKIE_SECURE` | No | `true` in production, `false` in dev | Set to `1`/`true`/`yes` when serving over HTTPS locally. |
-| `DATABASE_PATH` | No | `users.db` | Optional override for the SQLite database file path. |
+| `DATABASE_PATH` | No | `users.db` | Optional override for the SQLite database file path. On Render, mount a Persistent Disk and point this to a path on the disk (e.g., `/var/data/users.db`). |
+| `DATABASE_TIMEOUT` | No | `10` | SQLite connection timeout and `busy_timeout` (in seconds). |
+| `TRUSTED_PROXY_COUNT` | No | `0` | Exact number of trusted reverse-proxy hops (e.g., `1` on Render) to enable Werkzeug `ProxyFix` for client IP rate limiting and scheme detection. Leave `0` when not behind a known proxy. |
 
 ---
 

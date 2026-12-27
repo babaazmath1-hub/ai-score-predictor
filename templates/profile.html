@@ -12,6 +12,10 @@
         <h1>👤 Profile</h1>
         <p>Username: {{ user }}</p>
 
+        {% if error %}
+        <div class="alert alert-error" role="alert">{{ error }}</div>
+        {% endif %}
+
         <h3>📊 Prediction History</h3>
 
         <table>
@@ -30,7 +34,7 @@
             {% endfor %}
         </table>
 
-        <a href="/dashboard"><button>⬅ Back</button></a>
+        <a href="/dashboard" class="btn-link">⬅ Back</a>
 
     </div>
 </div>

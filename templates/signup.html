@@ -19,20 +19,28 @@
 
         <h1>📝 Create Account</h1>
 
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for category, message in messages %}
+              <div class="alert alert-{{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
         {% if error %}
-        <p role="alert" style="color: #ff6b6b; margin-bottom: 10px;">{{ error }}</p>
+        <div class="alert alert-error" role="alert">{{ error }}</div>
         {% endif %}
 
-        <form method="post">
+        <form method="post" action="/signup">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input name="username" placeholder="👤 Username" required>
-            <input name="password" type="password" placeholder="🔒 Password" required>
+            <input name="username" value="{{ username or '' }}" placeholder="👤 Username" autocomplete="username" maxlength="64" required>
+            <input name="password" type="password" placeholder="🔒 Password" autocomplete="new-password" maxlength="256" required>
 
             <button type="submit">🚀 Sign Up</button>
         </form>
 
         <p>Already have an account?</p>
-        <a href="/login"><button>Login</button></a>
+        <a href="/login" class="btn-link">Login</a>
 
     </div>
 </div>
